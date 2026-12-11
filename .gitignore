@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+venv/
+
+# Konfigurasi lokal (jangan diunggah)
+.env
+
+# Berkas data hasil pengambilan (opsional, sesuai kebutuhan)
+# hortikultura.db
+# hortikultura.csv
