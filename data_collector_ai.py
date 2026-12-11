@@ -1,24 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-data_collector_ai.py
-====================
-Collector & AI Engine:
-  1. Subscribe MQTT  -> menerima paket sensor 1 detik dari 8 node.
-  2. Polling Open-Meteo (satu koordinat Tomohon) -> curah hujan, angin, tekanan.
-  3. Gabungkan paket sensor + cuaca terbaru -> simpan APA ADANYA ke tabel sensor_data.
-  4. Tiap INFERENCE_INTERVAL_SECONDS, ambil sampel TERBARU tiap node dan klasifikasikan
-     risikonya dengan zero-shot NLI (DeBERTa) -> tabel risk_assessment.
-  5. Ekspor berkala hasil join sensor_data + risk_assessment ke CSV untuk Power BI.
-
-Desain thread (semua dipisah lewat queue.Queue agar tidak saling memblokir):
-  - thread jaringan paho (MQTT)  : on_message -> write_queue
-  - thread cuaca                 : polling Open-Meteo -> WeatherState (dibaca MQTT thread)
-  - thread inferensi AI          : membaca sampel terbaru -> write_queue
-  - thread penulis (writer)      : SATU-SATUNYA yang menulis ke SQLite (batch + commit berkala)
-  - thread ekspor CSV            : membaca SQLite (koneksi sendiri, mode WAL) -> CSV
-Ctrl+C -> semua thread dihentikan rapi, antrean dikosongkan, CSV terakhir ditulis.
-"""
 
 import csv
 import json
@@ -45,10 +26,6 @@ except Exception:  # pragma: no cover
 
 load_dotenv()
 
-
-# ==========================================================================
-# KONFIGURASI (dibaca dari .env; nilai default aman untuk demo)
-# ==========================================================================
 def _env(nama, default, cast=str):
     nilai = os.getenv(nama)
     if nilai is None or nilai.strip() == "":
@@ -70,13 +47,6 @@ WEATHER_POLL_SECONDS = _env("WEATHER_POLL_SECONDS", 600, int)
 INFERENCE_INTERVAL_SECONDS = _env("INFERENCE_INTERVAL_SECONDS", 60, int)
 MODEL_NAME = _env("MODEL_NAME", "MoritzLaurer/DeBERTa-v3-large-mnli-fever-anli-ling-wanli")
 
-# AMBANG KEPERCAYAAN (confidence threshold)
-# -----------------------------------------
-# Dengan 3 label, tebakan acak ~0,33. Jika skor label tertinggi < CONFIDENCE_THRESHOLD,
-# model dianggap TIDAK yakin; hasilnya dikembalikan ke label netral LOW_CONF_FALLBACK_LABEL
-# (sikap konservatif: "waspada"), bukan memaksa "Rendah"/"Tinggi" dari skor yang tipis.
-# Nilai risk_score yang tersimpan tetap skor asli label tertinggi, sehingga di Power BI
-# Anda bisa menyaring/menandai baris berkepercayaan rendah (risk_score < ambang).
 CONFIDENCE_THRESHOLD = _env("CONFIDENCE_THRESHOLD", 0.50, float)
 LOW_CONF_FALLBACK_LABEL = "Risiko Sedang"
 
@@ -91,7 +61,6 @@ OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 CANDIDATE_LABELS = ["Risiko Rendah", "Risiko Sedang", "Risiko Tinggi"]
 HYPOTHESIS_TEMPLATE = "Kondisi lingkungan ini menandakan {}."
 
-# Urutan 8 node (dipakai juga untuk validasi: topik publik bisa dimasuki pihak lain)
 NODE_ORDER = ["NODE-01", "NODE-02", "NODE-03", "NODE-04",
               "NODE-05", "NODE-06", "NODE-07", "NODE-08"]
 
@@ -110,10 +79,7 @@ latest = {}                                # node_id -> rekaman sensor terbaru (
 latest_lock = threading.Lock()
 weather_first_try = threading.Event()
 
-
-# ==========================================================================
-# STATE CUACA (thread-safe)
-# ==========================================================================
+#State Cuaca
 def _angka(v):
     """Ubah ke float; None / NaN / teks tak valid -> None (aman terhadap null API)."""
     if v is None:
@@ -157,7 +123,7 @@ def ambil_cuaca():
         "latitude": LATITUDE,
         "longitude": LONGITUDE,
         "current": "precipitation,wind_speed_10m,surface_pressure",
-        "timezone": "Asia/Manado",
+        "timezone": "Asia/Makassar",
         "wind_speed_unit": "kmh",
     }
     r = requests.get(OPEN_METEO_URL, params=params, timeout=15)
@@ -183,9 +149,7 @@ def weather_worker():
         stop_event.wait(WEATHER_POLL_SECONDS)
 
 
-# ==========================================================================
-# DATABASE
-# ==========================================================================
+# database
 SKEMA = """
 CREATE TABLE IF NOT EXISTS sensor_data (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,11 +252,6 @@ def writer_worker():
     conn.close()
 
 
-# ==========================================================================
-# CSV (hasil join data + risiko, untuk Power BI)
-# ==========================================================================
-# Setiap baris sensor digabung dengan penilaian risiko TERAKHIR milik node yang sama
-# pada waktu <= timestamp baris tsb (timestamp ISO satu zona -> urutan teks = urutan waktu).
 SQL_EXPORT = """
 SELECT s.id, s.timestamp, s.node_id, s.lokasi, s.komoditas,
        s.suhu_udara_c, s.kelembapan_udara_pct, s.kelembapan_tanah_pct,
@@ -338,10 +297,7 @@ def csv_worker():
     while not stop_event.wait(CSV_FLUSH_SECONDS):
         ekspor_csv()
 
-
-# ==========================================================================
-# MQTT
-# ==========================================================================
+#mqtt
 def bangun_rekaman(payload):
     """Validasi paket MQTT; kembalikan dict rekaman (tanpa cuaca) atau lempar ValueError."""
     if not isinstance(payload, dict):
@@ -395,9 +351,7 @@ def on_message(client, userdata, msg):
              rec["kelembapan_tanah_pct"], rec["intensitas_cahaya_lux"])
 
 
-# ==========================================================================
-# KLASIFIKASI RISIKO (zero-shot NLI)
-# ==========================================================================
+#model nli
 def fmt_id(nilai, desimal=0):
     """Format angka gaya Indonesia: 18000 -> '18.000', 24.2 -> '24,2'."""
     s = f"{nilai:,.{desimal}f}"
@@ -419,7 +373,6 @@ def bangun_premis(rec):
     if rec.get("tekanan_udara_hpa") is not None:
         bagian.append(f"tekanan udara {fmt_id(rec['tekanan_udara_hpa'], 0)} hPa")
     teks = ", ".join(bagian)
-    # Konteks lahan (komoditas & lokasi) membantu model; ini bukan variabel baru.
     return f"Pada lahan {rec['komoditas']} di {rec['lokasi']}: {teks[0].upper() + teks[1:]}."
 
 
@@ -496,9 +449,6 @@ def inference_worker():
         log.info("Inferensi %d node selesai dalam %.1f detik", len(daftar), time.monotonic() - t0)
 
 
-# ==========================================================================
-# PROGRAM UTAMA
-# ==========================================================================
 def main():
     logging.basicConfig(level=getattr(logging, LOG_LEVEL.upper(), logging.INFO),
                         format="%(asctime)s | %(levelname)-7s | %(message)s", datefmt="%H:%M:%S")
@@ -541,7 +491,6 @@ def main():
     while not stop_event.wait(0.5):
         pass
 
-    # ---- Graceful shutdown (urutan penting) ----
     try:
         client.disconnect()
         client.loop_stop()

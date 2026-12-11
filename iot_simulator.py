@@ -1,26 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""
-iot_simulator.py
-================
-Simulator IoT untuk 8 node lahan hortikultura dataran tinggi di sekitar Tomohon.
 
-Cara kerja singkat:
-  * Satu proses Python, satu koneksi MQTT, satu loop. Setiap 1 detik loop
-    membuat 1 paket JSON untuk SETIAP node (8 paket per detik) lalu
-    mem-publish-nya ke topik  <MQTT_TOPIC_PREFIX>/<node_id>.
-  * Hanya 4 parameter sensor yang disimulasikan di sini (suhu udara,
-    kelembapan udara, kelembapan tanah, intensitas cahaya). Tiga parameter
-    cuaca makro (curah hujan, angin, tekanan) diambil collector dari Open-Meteo.
-  * Nilai dibuat realistis: mengikuti siklus "hari" (sinus) + variasi halus
-    antar-node (offset tetap per node) + derau acak berkorelasi (AR(1)).
-  * Agar grafik dashboard cepat terlihat berubah saat demo, 1 "hari simulasi"
-    dipadatkan menjadi 30 menit (ubah dengan --period, dalam detik).
-
-Menjalankan:
-    python iot_simulator.py
-    python iot_simulator.py --period 600 --count 5      # uji cepat: 5 putaran
-"""
 
 import argparse
 import json
@@ -38,15 +18,12 @@ from dotenv import load_dotenv
 
 try:
     from zoneinfo import ZoneInfo
-    TZ = ZoneInfo("Asia/Manado")
-except Exception:  # Windows tanpa paket tzdata -> pakai offset tetap WITA (UTC+8)
+    TZ = ZoneInfo("Asia/Makkasar")
+except Exception:
     TZ = timezone(timedelta(hours=8), "WITA")
 
 load_dotenv()
 
-# --------------------------------------------------------------------------
-# Definisi 8 node (urutan ini dipakai di seluruh sistem)
-# --------------------------------------------------------------------------
 NODES = [
     {"node_id": "NODE-01", "lokasi": "Rurukan",    "komoditas": "kentang"},
     {"node_id": "NODE-02", "lokasi": "Kakaskasen", "komoditas": "bunga krisan"},
@@ -132,7 +109,7 @@ def main():
 
     terhubung = threading.Event()
 
-    # paho-mqtt 2.x: wajib menyebut versi callback API
+    # paho-mqtt 2.x
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
                          client_id=f"sim-hortikultura-{uuid.uuid4().hex[:8]}")
 
@@ -182,7 +159,6 @@ def main():
             else:
                 print("[MQTT] Belum terhubung, putaran ini dilewati.")
             putaran += 1
-            # Jadwal berbasis jam monotonic agar interval tidak "melayang"
             jadwal += args.interval
             jeda = jadwal - time.monotonic()
             if jeda > 0:
