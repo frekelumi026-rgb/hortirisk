@@ -18,7 +18,7 @@ from dotenv import load_dotenv
 
 try:
     from zoneinfo import ZoneInfo
-    TZ = ZoneInfo("Asia/Makkasar")
+    TZ = ZoneInfo("Asia/Makassar")
 except Exception:
     TZ = timezone(timedelta(hours=8), "WITA")
 
