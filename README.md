@@ -5,16 +5,21 @@ IoT Simulator (8 node) → MQTT Broker (HiveMQ) → Collector & AI Engine (+ Ope
 ## 1. Struktur folder
 
 ```
-pipeline-hortikultura/
+hortirisk/
 ├── iot_simulator.py        # simulator 8 node -> publish MQTT tiap 1 detik
 ├── data_collector_ai.py    # subscribe MQTT + Open-Meteo + klasifikasi risiko + SQLite + CSV
+├── bandingkan_premis.py    # opsional: uji pembanding premis Indonesia vs Inggris
+├── bandingkan_premis.csv   # keluaran uji pembanding (opsional)
 ├── requirements.txt
-├── .env.example            # salin menjadi .env
+├── _.env.example           # salin menjadi .env
 ├── README.md
-└── data/                   # dibuat otomatis saat collector pertama kali dijalankan
-    ├── hortikultura.db     # SQLite: tabel sensor_data & risk_assessment
-    └── hortikultura.csv    # hasil join untuk Power BI
+├── hortikultura.db         # SQLite: tabel sensor_data & risk_assessment (hasil pengambilan)
+└── hortikultura.csv        # hasil join untuk Power BI
 ```
+
+Nilai bawaan `DB_PATH` dan `CSV_PATH` adalah `data/hortikultura.db` dan `data/hortikultura.csv`.
+Berkas contoh pada repo ini berada di direktori utama; jika ingin memakai lokasi tersebut,
+tulis `DB_PATH=hortikultura.db` dan `CSV_PATH=hortikultura.csv` di berkas `.env`.
 
 ## 2. Instalasi
 
@@ -25,7 +30,7 @@ python -m venv .venv
 # Windows : .venv\Scripts\activate
 # Linux/macOS : source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env        # Windows: copy .env.example .env
+cp _.env.example .env       # Windows: copy _.env.example .env
 ```
 
 Instalasi `torch` cukup besar (beberapa ratus MB hingga >1 GB). Unduhan model DeBERTa-large
@@ -109,6 +114,9 @@ lagi pada siklus berikutnya (file ditulis atomik lewat file sementara).
   kepercayaan. Bila skor terlalu sering di bawah ambang, ubah template/premis atau turunkan ambang.
 - Data sensor bersifat simulasi, sehingga tidak ada label kebenaran (ground truth) untuk menghitung akurasi.
   Laporan sebaiknya menyebut klasifikasi sebagai demonstrasi pipeline, bukan validasi agronomis.
+- Skrip opsional `bandingkan_premis.py` menjalankan uji pembanding premis bahasa Indonesia dan Inggris tanpa
+  menimpa `hortikultura.db` maupun `hortikultura.csv`. Keluarannya `bandingkan_premis.csv` dibahas pada Bab IV
+  laporan. Jalankan dengan `python bandingkan_premis.py` setelah model tersedia di cache Hugging Face.
 
 ## 8. Pemecahan masalah singkat
 
@@ -117,4 +125,4 @@ lagi pada siklus berikutnya (file ditulis atomik lewat file sementara).
 | Collector tidak menerima paket | Pastikan `MQTT_TOPIC_PREFIX` sama di simulator & collector; cek internet/port 1883 |
 | `Open-Meteo ... gagal` | Cek internet; collector tetap jalan dan menyimpan kolom cuaca NULL / nilai terakhir |
 | `GPU CUDA tidak ditemukan` | Normal pada laptop biasa; pakai CPU atau model lebih kecil |
-| Zona waktu `Asia/Manado` tidak ditemukan (Windows) | Sudah ada fallback UTC+8; opsional `pip install tzdata` |
+| Zona waktu tidak ditemukan (Windows) | Kedua skrip memakai `Asia/Makassar`; bila paket *tzdata* tidak tersedia, kode memakai fallback UTC+8. Opsional: `pip install tzdata` |
